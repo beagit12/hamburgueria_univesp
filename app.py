@@ -2,6 +2,7 @@ import streamlit as st
 import sqlite3
 import pandas as pd
 from streamlit_autorefresh import st_autorefresh
+import streamlit.components.v1 as components
 
 # -------------------------
 # BANCO DE DADOS
@@ -24,7 +25,6 @@ CREATE TABLE IF NOT EXISTS pedidos (
 )
 """)
 
-# Evita erro caso já existam colunas
 try:
     cursor.execute("ALTER TABLE pedidos ADD COLUMN telefone TEXT")
 except:
@@ -98,22 +98,16 @@ if pagina == "Fazer pedido":
 
     lanche = st.selectbox("Escolha seu hambúrguer", list(menu_lanches.keys()))
 
-    # BEBIDA OPCIONAL
     opcoes_bebida = ["Sem bebida"] + list(menu_bebidas.keys())
     bebida = st.selectbox("Escolha sua bebida (opcional)", opcoes_bebida)
-
     preco_bebida = 0 if bebida == "Sem bebida" else menu_bebidas[bebida]
 
-    # BATATA OPCIONAL
     opcoes_batata = ["Sem batata"] + list(menu_batatas.keys())
     batata = st.selectbox("Deseja batata?", opcoes_batata)
-
     preco_batata = 0 if batata == "Sem batata" else menu_batatas[batata]
 
-    # PREÇO TOTAL
     preco_total = menu_lanches[lanche] + preco_bebida + preco_batata
-
-    st.write(f"💰 Total: R$ {preco_total}")
+    st.write(f"💰 Total: R$ {preco_total:.2f}")
 
     if st.button("Adicionar ao carrinho"):
 
@@ -161,7 +155,7 @@ if pagina == "Fazer pedido":
 
             total += item["preco"]
 
-        st.write(f"### 💰 Total do carrinho: R$ {total}")
+        st.write(f"### 💰 Total do carrinho: R$ {total:.2f}")
 
         if st.button("Finalizar pedido"):
 
@@ -192,6 +186,13 @@ if pagina == "Fazer pedido":
 
                 st.success("🎉 Pedido enviado para a cozinha!")
                 st.balloons()
+
+                # ✅ JAVASCRIPT AQUI
+                components.html("""
+                <script>
+                alert("Pedido enviado com sucesso!");
+                </script>
+                """, height=0)
 
 # -------------------------
 # COZINHA
