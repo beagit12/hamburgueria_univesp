@@ -1,6 +1,8 @@
 import streamlit as st
 import sqlite3
 import pandas as pd
+import re
+from datetime import datetime
 from streamlit_autorefresh import st_autorefresh
 import streamlit.components.v1 as components
 
@@ -14,31 +16,50 @@ cursor = conn.cursor()
 cursor.execute("""
 CREATE TABLE IF NOT EXISTS pedidos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    pedido_id INTEGER,
     nome TEXT,
     telefone TEXT,
     endereco TEXT,
     lanche TEXT,
     bebida TEXT,
+    batata TEXT,
     preco REAL,
     pagamento TEXT,
-    status TEXT
+    status TEXT,
+    data TEXT,
+    tipo TEXT
 )
 """)
 
-try:
-    cursor.execute("ALTER TABLE pedidos ADD COLUMN telefone TEXT")
-except:
-    pass
+# -------------------------
+# MODO DEV
+# -------------------------
 
-try:
-    cursor.execute("ALTER TABLE pedidos ADD COLUMN endereco TEXT")
-except:
-    pass
+st.sidebar.markdown("---")
 
-try:
-    cursor.execute("ALTER TABLE pedidos ADD COLUMN pagamento TEXT")
-except:
-    pass
+senha_dev = st.sidebar.text_input("🔐 Senha modo dev", type="password")
+modo_dev = senha_dev == "1234"
+
+if modo_dev:
+    st.sidebar.success("Modo desenvolvedor ativado")
+    if st.sidebar.button("🗑️ Limpar banco"):
+        cursor.execute("DELETE FROM pedidos")
+        cursor.execute("DELETE FROM sqlite_sequence WHERE name='pedidos'")
+        conn.commit()
+        st.sidebar.success("Banco limpo!")
+
+# -------------------------
+# CONTROLE DE ACESSO
+# -------------------------
+
+modo = st.sidebar.selectbox(
+    "Modo de acesso",
+    ["Cliente", "Cozinha", "Relatório"]
+)
+
+senha = ""
+if modo in ["Cozinha", "Relatório"]:
+    senha = st.sidebar.text_input("🔐 Senha", type="password")
 
 # -------------------------
 # CARRINHO
@@ -46,15 +67,6 @@ except:
 
 if "carrinho" not in st.session_state:
     st.session_state.carrinho = []
-
-# -------------------------
-# MENU LATERAL
-# -------------------------
-
-pagina = st.sidebar.selectbox(
-    "📋 Menu",
-    ["Fazer pedido", "Cozinha", "Relatório"]
-)
 
 # -------------------------
 # CARDÁPIO
@@ -80,223 +92,287 @@ menu_batatas = {
 }
 
 # -------------------------
-# FAZER PEDIDO
+# FUNÇÕES
 # -------------------------
 
-if pagina == "Fazer pedido":
+def formatar_telefone(telefone):
+    numeros = re.sub(r"\D", "", telefone)
+    if len(numeros) == 11:
+        return f"({numeros[:2]}) {numeros[2:7]}-{numeros[7:]}"
+    return telefone
+
+# -------------------------
+# CLIENTE
+# -------------------------
+
+if modo == "Cliente":
 
     st.title("🍔 Hamburgueria Univesp")
 
+    tipo_pedido = st.radio("Tipo de pedido", ["Entrega", "Retirada"])
+
     nome = st.text_input("Nome do cliente")
-    telefone = st.text_input("Telefone")
-    endereco = st.text_area("Endereço de entrega")
+    telefone_input = st.text_input("Telefone")
+
+    if tipo_pedido == "Entrega":
+        endereco = st.text_area("Endereço de entrega")
+    else:
+        endereco = "Retirada no local"
+
+    telefone = formatar_telefone(telefone_input)
 
     pagamento = st.selectbox(
         "Forma de pagamento",
         ["Dinheiro", "Cartão de Crédito", "Cartão de Débito", "Pix"]
     )
 
-    lanche = st.selectbox("Escolha seu hambúrguer", list(menu_lanches.keys()))
+    lanche = st.selectbox(
+        "Hambúrguer",
+        list(menu_lanches.keys()),
+        format_func=lambda x: f"{x} - R$ {menu_lanches[x]:.2f}"
+    )
 
-    opcoes_bebida = ["Sem bebida"] + list(menu_bebidas.keys())
-    bebida = st.selectbox("Escolha sua bebida (opcional)", opcoes_bebida)
+    bebida = st.selectbox(
+        "Bebida",
+        ["Sem bebida"] + list(menu_bebidas.keys()),
+        format_func=lambda x: "Sem bebida" if x == "Sem bebida" else f"{x} - R$ {menu_bebidas[x]:.2f}"
+    )
     preco_bebida = 0 if bebida == "Sem bebida" else menu_bebidas[bebida]
 
-    opcoes_batata = ["Sem batata"] + list(menu_batatas.keys())
-    batata = st.selectbox("Deseja batata?", opcoes_batata)
+    batata = st.selectbox(
+        "Batata",
+        ["Sem batata"] + list(menu_batatas.keys()),
+        format_func=lambda x: "Sem batata" if x == "Sem batata" else f"{x} - R$ {menu_batatas[x]:.2f}"
+    )
     preco_batata = 0 if batata == "Sem batata" else menu_batatas[batata]
 
+    taxa_entrega = 0
+    tempo_entrega = ""
+
+    if tipo_pedido == "Entrega":
+        endereco_lower = endereco.lower()
+
+        if "centro" in endereco_lower:
+            taxa_entrega = 3
+        elif "zona sul" in endereco_lower:
+            taxa_entrega = 5
+        else:
+            taxa_entrega = 7
+
+        tempo_entrega = "30 a 50 minutos"
+
     preco_total = menu_lanches[lanche] + preco_bebida + preco_batata
+
+    if preco_total >= 120 and tipo_pedido == "Entrega":
+        taxa_entrega = 0
+
+    preco_total += taxa_entrega
+
     st.write(f"💰 Total: R$ {preco_total:.2f}")
 
-    if st.button("Adicionar ao carrinho"):
+    if tipo_pedido == "Entrega":
+        if taxa_entrega == 0:
+            st.success("🎁 Frete grátis!")
+        else:
+            st.write(f"🚚 Taxa: R$ {taxa_entrega:.2f}")
+        st.write(f"⏱️ Tempo: {tempo_entrega}")
 
-        item = {
+    if st.button("Adicionar ao carrinho"):
+        st.session_state.carrinho.append({
             "lanche": lanche,
             "bebida": bebida,
             "batata": batata,
             "preco": preco_total
-        }
+        })
+        st.success("Adicionado!")
 
-        st.session_state.carrinho.append(item)
-        st.success("Item adicionado!")
+    st.subheader("Carrinho")
 
-    # -------------------------
-    # CARRINHO
-    # -------------------------
+    total = 0
+    for i, item in enumerate(st.session_state.carrinho):
+        st.write(f"""
+🍔 {item['lanche']}  
+🥤 {item['bebida']}  
+🍟 {item['batata']}  
+💰 Total item: R$ {item['preco']:.2f}
+""")
+        if st.button("❌", key=f"remover_{i}"):
+            st.session_state.carrinho.pop(i)
+            st.rerun()
+        total += item["preco"]
 
-    st.subheader("🛒 Carrinho")
-
-    if len(st.session_state.carrinho) == 0:
-        st.write("Carrinho vazio")
-
+    if total > 0:
+        st.write(f"Total carrinho: R$ {total:.2f}")
     else:
-        total = 0
+        st.info("Seu carrinho está vazio 🛒")
 
-        for i, item in enumerate(st.session_state.carrinho):
+    if "pedido_enviado" not in st.session_state:
+        st.session_state.pedido_enviado = False
 
-            col1, col2 = st.columns([4, 1])
+    if st.button("Finalizar pedido"):
 
-            with col1:
-                descricao = item["lanche"]
+        numeros_tel = re.sub(r"\D", "", telefone_input)
 
-                if item["bebida"] != "Sem bebida":
-                    descricao += f" + {item['bebida']}"
+        if nome.strip() == "" or telefone_input.strip() == "":
+            st.warning("Preencha os dados")
 
-                if item["batata"] != "Sem batata":
-                    descricao += f" + {item['batata']}"
+        elif not re.fullmatch(r"\d{11}", numeros_tel):
+            st.warning("Telefone inválido!")
 
-                st.write(f"{descricao} - R$ {item['preco']}")
+        elif tipo_pedido == "Entrega" and len(endereco.strip()) < 10:
+            st.warning("Endereço muito curto!")
 
-            with col2:
-                if st.button("❌", key=i):
-                    st.session_state.carrinho.pop(i)
-                    st.rerun()
+        elif len(st.session_state.carrinho) == 0:
+            st.warning("Carrinho vazio!")
 
-            total += item["preco"]
+        else:
+            pedido_id = int(datetime.now().timestamp())
 
-        st.write(f"### 💰 Total do carrinho: R$ {total:.2f}")
-
-        if st.button("Finalizar pedido"):
-
-            if nome == "" or telefone == "" or endereco == "":
-                st.warning("Preencha todos os dados do cliente")
-
-            else:
-                for item in st.session_state.carrinho:
-
-                    cursor.execute(
-                        """INSERT INTO pedidos 
-                        (nome, telefone, endereco, lanche, bebida, preco, pagamento, status) 
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                        (
-                            nome,
-                            telefone,
-                            endereco,
-                            item["lanche"],
-                            item["bebida"],
-                            item["preco"],
-                            pagamento,
-                            "Em preparo"
-                        )
+            for item in st.session_state.carrinho:
+                cursor.execute(
+                    """INSERT INTO pedidos 
+                    (pedido_id, nome, telefone, endereco, lanche, bebida, batata, preco, pagamento, status, data, tipo)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        pedido_id,
+                        nome,
+                        telefone,
+                        endereco,
+                        item["lanche"],
+                        item["bebida"],
+                        item["batata"],
+                        item["preco"],
+                        pagamento,
+                        "Em preparo",
+                        datetime.now().strftime("%d/%m/%Y"),
+                        tipo_pedido
                     )
+                )
 
-                conn.commit()
-                st.session_state.carrinho = []
+            conn.commit()
+            st.session_state.carrinho = []
+            st.session_state.pedido_enviado = True
 
-                st.success("🎉 Pedido enviado para a cozinha!")
-                st.balloons()
+    if st.session_state.get("pedido_enviado"):
+        components.html("""
+        <div id="popup" style="
+            position: fixed;
+            top: -100px;
+            right: 20px;
+            background-color: #4CAF50;
+            color: white;
+            padding: 20px;
+            border-radius: 10px;
+            font-size: 18px;
+            transition: top 0.5s ease;
+            z-index: 1000;">
+            ✅ Pedido enviado com sucesso!
+        </div>
 
-                # ✅ JAVASCRIPT AQUI
-                components.html("""
-                <script>
-                alert("Pedido enviado com sucesso!");
-                </script>
-                """, height=0)
+        <script>
+        let popup = document.getElementById("popup");
+
+        setTimeout(() => {
+            popup.style.top = "20px";
+        }, 100);
+
+        setTimeout(() => {
+            popup.style.top = "-100px";
+        }, 3000);
+        </script>
+        """, height=120)
+
+        st.session_state.pedido_enviado = False
 
 # -------------------------
 # COZINHA
 # -------------------------
 
-if pagina == "Cozinha":
+if modo == "Cozinha":
 
-    st.title("👨‍🍳 Painel da cozinha")
+    if senha != "1234":
+        st.warning("Acesso restrito")
+        st.stop()
+
+    st.title("👨‍🍳 Cozinha")
 
     st_autorefresh(interval=5000, key="refresh")
 
-    cursor.execute("SELECT * FROM pedidos")
-    pedidos = cursor.fetchall()
+    df = pd.read_sql_query("SELECT * FROM pedidos", conn)
 
-    df = pd.DataFrame(
-        pedidos,
-        columns=["ID", "Cliente", "Telefone", "Endereco", "Lanche", "Bebida", "Preco", "Pagamento", "Status"]
-    )
+    pedidos_agrupados = df.groupby("pedido_id")
 
-    if df.empty:
-        st.info("Nenhum pedido ainda.")
+    for pedido_id, grupo in pedidos_agrupados:
 
-    else:
-        for _, row in df.iterrows():
+        st.markdown("---")
 
-            st.markdown("---")
+        col1, col2, col3 = st.columns([3,1,1])
 
-            col1, col2 = st.columns([3, 1])
+        with col1:
+            st.write(f"📦 Pedido #{pedido_id}")
+            st.write(f"👤 Cliente: {grupo.iloc[0]['nome']}")
+            st.write(f"📍 {grupo.iloc[0]['endereco']}")
 
-            with col1:
-                st.write(f"### Pedido #{row['ID']}")
-                st.write(f"👤 Cliente: {row['Cliente']}")
-                st.write(f"📞 Telefone: {row['Telefone']}")
-                st.write(f"🏠 Endereço: {row['Endereco']}")
-                st.write(f"🍔 Lanche: {row['Lanche']}")
-                st.write(f"🥤 Bebida: {row['Bebida']}")
-                st.write(f"💳 Pagamento: {row['Pagamento']}")
-                st.write(f"💰 Preço: R$ {row['Preco']}")
+            for _, item in grupo.iterrows():
+                st.write(f"🍔 {item['lanche']} | 🥤 {item['bebida']} | 🍟 {item['batata']}")
 
-            with col2:
+            total = grupo["preco"].sum()
+            st.write(f"💰 Total: R$ {total:.2f}")
 
-                status = row["Status"]
+        with col2:
+            status = grupo.iloc[0]["status"]
+            st.write(f"📌 {status}")
 
-                if status == "Em preparo":
-                    cor = "🟡"
-                elif status == "Pronto":
-                    cor = "🟢"
-                else:
-                    cor = "⚪"
+        with col3:
+            if status == "Em preparo":
+                if st.button("✅ Pronto", key=f"pronto_{pedido_id}"):
+                    cursor.execute("UPDATE pedidos SET status=? WHERE pedido_id=?", ("Pronto", pedido_id))
+                    conn.commit()
+                    st.rerun()
 
-                st.write(f"{cor} {status}")
-
-    st.subheader("Atualizar status")
-
-    id_pedido = st.number_input("ID do pedido", min_value=1)
-
-    novo_status = st.selectbox(
-        "Novo status",
-        ["Em preparo", "Pronto", "Entregue"]
-    )
-
-    if st.button("Atualizar"):
-        cursor.execute(
-            "UPDATE pedidos SET status = ? WHERE id = ?",
-            (novo_status, id_pedido)
-        )
-
-        conn.commit()
-        st.success("Status atualizado!")
+            elif status == "Pronto":
+                if st.button("🚚 Entregue", key=f"entregue_{pedido_id}"):
+                    cursor.execute("UPDATE pedidos SET status=? WHERE pedido_id=?", ("Entregue", pedido_id))
+                    conn.commit()
+                    st.rerun()
 
 # -------------------------
 # RELATÓRIO
 # -------------------------
 
-if pagina == "Relatório":
+if modo == "Relatório":
 
-    st.title("📊 Relatório de vendas")
+    if senha != "1234":
+        st.warning("Acesso restrito")
+        st.stop()
 
-    cursor.execute("SELECT * FROM pedidos")
-    pedidos = cursor.fetchall()
+    st.title("📊 Relatório")
 
-    df = pd.DataFrame(
-        pedidos,
-        columns=["ID", "Cliente", "Telefone", "Endereco", "Lanche", "Bebida", "Preco", "Pagamento", "Status"]
-    )
+    df = pd.read_sql_query("SELECT * FROM pedidos", conn)
+    df["preco"] = pd.to_numeric(df["preco"], errors="coerce")
 
     st.dataframe(df)
 
-    if not df.empty:
+    resumo = df.groupby("data").agg(
+        total_vendas=("preco", "sum"),
+        quantidade_pedidos=("pedido_id", "nunique")
+    ).reset_index()
 
-        faturamento_total = df["Preco"].sum()
-        ticket_medio = df["Preco"].mean()
-        lanche_top = df["Lanche"].value_counts().idxmax()
+    resumo.columns = ["Data", "Total de Vendas", "Quantidade de Pedidos"]
 
-        col1, col2, col3 = st.columns(3)
+    st.subheader("Resumo por dia")
+    st.write(resumo)
 
-        with col1:
-            st.metric("💰 Faturamento", f"R$ {faturamento_total:.2f}")
+    st.subheader("📈 Vendas por dia")
+    st.bar_chart(resumo.set_index("Data")["Total de Vendas"])
 
-        with col2:
-            st.metric("📦 Pedidos", len(df))
+    st.subheader("📦 Quantidade de pedidos por dia")
+    st.bar_chart(resumo.set_index("Data")["Quantidade de Pedidos"])
 
-        with col3:
-            st.metric("🏆 Mais vendido", lanche_top)
+    col1, col2 = st.columns(2)
 
-        st.subheader("📊 Vendas por lanche")
-        st.bar_chart(df["Lanche"].value_counts())
+    with col1:
+        st.metric("💰 Faturamento total", f"R$ {df['preco'].sum():.2f}")
+
+    with col2:
+        st.metric("📦 Total de pedidos", df["pedido_id"].nunique())
